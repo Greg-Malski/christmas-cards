@@ -1,0 +1,30 @@
+[project]
+name = "christmas-cards"
+version = "0.1.0"
+description = "Address book and printable labels for Christmas cards"
+requires-python = ">=3.11"
+dependencies = [
+    "alembic>=1.13",
+    "flask>=3.0",
+    "reportlab>=4.0",
+    "sqlalchemy>=2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+cards = "christmas_cards.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["christmas_cards*"]
+
+[tool.setuptools.package-data]
+christmas_cards = ["templates/*.html", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
