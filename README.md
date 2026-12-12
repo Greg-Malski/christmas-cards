@@ -1,0 +1,117 @@
+# Christmas Cards
+
+A local address book for the people you send Christmas cards to. It stores names and mailing addresses, records which years a card arrived, and prints recipient and return labels on Avery 5160 or 8160 sheets.
+
+The app stays on your computer. Nothing is sent to a server.
+
+## Install
+
+Python 3.11 or newer is required.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+On Windows, activate the virtualenv with `.venv\Scripts\activate`.
+
+`pip install -e .` is enough if you do not need the tests. The `cards` command is installed either way.
+
+## Run
+
+From the project directory:
+
+```bash
+cards serve
+```
+
+Open http://127.0.0.1:8765. The server listens only on your machine. Pass `--port` to use a different port.
+
+The first run creates `data/cards.db` in the current directory and applies the database migrations. That file holds your names and addresses, and it is not part of the git repository. Set `CARDS_DATABASE_URL` to store the SQLite file somewhere else:
+
+```bash
+export CARDS_DATABASE_URL=sqlite:////Users/you/cards.db
+```
+
+## Use the address book
+
+The home page lists everyone who is not archived, sorted by last name. The last name is the last word of the name, so "Ada & Lee Quinn" sorts under Quinn. Search matches the name, any part of the address, or the notes.
+
+Add someone with **Add someone**. A name is required. The street, city, and ZIP can wait. A person without an address is shown as "No address yet" and can still be printed: the label contains only the name, which is useful for a card you hand to someone. If you start an address, the street, city, and ZIP are all required. A United States country line is left off the label.
+
+**Received** is the years a card arrived from that person.
+
+- **Add 2026** (or whichever year it is) records this year on that row and does not move the page.
+- Other years are tags on the edit screen. A year can be this year or up to ten years earlier. Click the × on a tag to remove it.
+- Click a year chip on the list to remove that year.
+
+The archive button takes someone off the mailing list. Open **Archived** to review those entries and restore one. There is no delete.
+
+**Return address** is the address printed on return labels. Unlike a recipient, it needs a street, city, and ZIP.
+
+Check the people you want, then **Print address labels**. People are checked by default. **Print return labels** repeats your return address. Both downloads are PDFs.
+
+### Print settings
+
+Sheets are Avery 5160 or 8160: US Letter, 30 labels, 3 columns by 10 rows. Each label is 1 inch by 2⅝ inches. Print at **Actual size** (100 percent), with **Fit to page** turned off.
+
+**Skip** is how many labels are already used on the first sheet, from 0 through 29. The name is bold and slightly larger than the street and city. A long address shrinks so it still fits on the label. Notes are stored with the person and are never printed.
+
+## Use the command line
+
+`cards` changes the same database the browser uses.
+
+```bash
+cards add --name "The Chen Family" --line1 "48 Birch Ave" --city "Ann Arbor" --region MI --postal 48104 --year 2026
+cards add --name "Ada Quinn"
+cards list
+cards list --year 2026
+cards list --no-card
+cards list --query Oak
+cards edit --id 1 --line1 "50 Birch Ave" --year 2024 --year 2026
+cards edit --id 1 --clear-years
+cards archive --id 2
+cards restore --id 2
+cards list --archived
+cards labels --output labels.pdf
+cards labels --output labels.pdf --id 1 --id 4 --skip 3
+cards return-address --name "Your Name" --line1 "1 Main St" --city Troy --region MI --postal 48083
+cards return-labels --output return-labels.pdf --count 30 --skip 0
+```
+
+`--year` on `add` can be repeated. On `edit`, the years you pass replace the ones already stored. `labels` prints every active person unless you pass `--id` or `--year`. `cards --help` and `cards <command> --help` list the rest of the options.
+
+## Architecture
+
+Two interfaces share one address book and one label renderer.
+
+```mermaid
+flowchart TD
+  CLI["cards command"] --> Book["AddressBook"]
+  Web["Flask pages"] --> Book
+  Book --> Domain["Contact and MailingAddress"]
+  Book --> DB[("SQLite")]
+  Book --> Migrate["Alembic migrations"]
+  CLI --> Labels["Avery 5160 PDF"]
+  Web --> Labels
+```
+
+| Piece | Role |
+| --- | --- |
+| `christmas_cards/domain.py` | `MailingAddress` and `Contact`. Names, address lines, received years, archive flag, and the lines that go on a label. |
+| `christmas_cards/book.py` | Loads and saves contacts and the return address. Lists are filtered in Python and sorted by last name. |
+| `christmas_cards/models.py` | SQLAlchemy tables: `contacts`, `received_years`, and `return_address`. |
+| `christmas_cards/database.py` | Resolves the SQLite URL and runs migrations up to head when the book opens. |
+| `alembic/` | Schema migrations. The first creates the tables. The second adds the archive flag and the received-year table. |
+| `christmas_cards/labels.py` | Places text on Avery 5160 cells with ReportLab. |
+| `christmas_cards/cli.py` | The `cards` command. |
+| `christmas_cards/web.py` | The Flask app, bound to `127.0.0.1`. Templates and CSS live in `christmas_cards/templates` and `christmas_cards/static`. |
+
+A contact's received years are rows in `received_years`, not a single yes/no flag. Archiving sets a flag and leaves the row in the database. The mailing list and label printing skip archived people.
+
+## Tests
+
+```bash
+pytest
+```
