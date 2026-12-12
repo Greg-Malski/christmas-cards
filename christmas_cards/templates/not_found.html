@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Not found · Christmas Cards{% endblock %}
+{% block body %}
+<section class="panel">
+  <h1>That address is not in the book.</h1>
+  <p><a href="{{ url_for('index') }}">Back to addresses</a></p>
+</section>
+{% endblock %}

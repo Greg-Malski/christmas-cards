@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · Christmas Cards{% endblock %}
+{% block body %}
+<section class="panel">
+  <h1>{{ heading }}</h1>
+  <p class="lede">{{ intro }}</p>
+  {% if empty_return %}
+    <p>No return address yet.</p>
+  {% endif %}
+  {% if errors %}
+    <div class="errors" role="alert">
+      <ul>
+        {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  <div class="form-layout">
+    <form id="address-form" method="post" action="{{ action }}" autocomplete="{{ 'on' if own_address else 'off' }}">
+      <div class="fields">
+        <label class="field" for="name">Name
+          <input id="name" name="name" value="{{ draft.name }}" autocomplete="{{ 'name' if own_address else 'off' }}" required autofocus>
+        </label>
+        <label class="field" for="line1">Street
+          <input id="line1" name="line1" value="{{ draft.line1 }}" autocomplete="{{ 'address-line1' if own_address else 'off' }}" {% if own_address %}required{% else %}placeholder="Optional for now"{% endif %}>
+        </label>
+        <label class="field" for="line2">Apartment or line 2
+          <input id="line2" name="line2" value="{{ draft.line2 }}" autocomplete="{{ 'address-line2' if own_address else 'off' }}" placeholder="Optional">
+        </label>
+        <div class="split-3">
+          <label class="field" for="city">City
+            <input id="city" name="city" value="{{ draft.city }}" autocomplete="{{ 'address-level2' if own_address else 'off' }}" {% if own_address %}required{% else %}placeholder="Optional"{% endif %}>
+          </label>
+          <label class="field" for="region">State
+            <input id="region" name="region" value="{{ draft.region }}" autocomplete="{{ 'address-level1' if own_address else 'off' }}">
+          </label>
+          <label class="field" for="postal_code">ZIP
+            <input id="postal_code" name="postal_code" value="{{ draft.postal_code }}" autocomplete="{{ 'postal-code' if own_address else 'off' }}" {% if own_address %}required{% else %}placeholder="Optional"{% endif %}>
+          </label>
+        </div>
+        <label class="field" for="country">Country
+          <input id="country" name="country" value="{{ draft.country }}" autocomplete="{{ 'country-name' if own_address else 'off' }}" placeholder="United States">
+        </label>
+        {% if show_card_fields %}
+          <div class="field">
+            <span id="years-label">Years a card arrived</span>
+            <div class="tag-box" role="group" aria-labelledby="years-label">
+              <div id="year-tag-list">
+                {% for year in draft.years.replace(";", ",").split(",") if year.strip() %}
+                  <span class="tag" data-year="{{ year.strip() }}">
+                    <span>{{ year.strip() }}</span>
+                    <button type="button" class="tag-remove" aria-label="Remove {{ year.strip() }}">×</button>
+                  </span>
+                {% endfor %}
+              </div>
+              <input id="year-entry" type="number" inputmode="numeric" min="{{ earliest_year }}" max="{{ current_year }}" step="1" placeholder="Add a year" aria-label="Add a year" autocomplete="off">
+              <button type="button" class="secondary year-add" id="year-add">Add</button>
+            </div>
+            <input type="hidden" id="years" name="years" value="{{ draft.years }}">
+          </div>
+          <p class="hint">Enter a year from {{ earliest_year }} through {{ current_year }}. Click × to remove it.</p>
+          <label class="field" for="notes">Notes
+            <textarea id="notes" name="notes">{{ draft.notes }}</textarea>
+          </label>
+        {% endif %}
+        <div class="form-actions">
+          <button class="primary" type="submit">{{ submit_label }}</button>
+          <a class="text-button" href="{{ cancel_url|default(url_for('index'), true) }}">Cancel</a>
+        </div>
+      </div>
+    </form>
+    <aside class="aside">
+      <h2>Label</h2>
+      <div class="label-preview">
+        <div id="label-preview-text">
+          {% if preview_lines %}
+            {% for line in preview_lines %}{% if loop.first %}<strong>{{ line }}</strong>{% else %}{{ line }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}
+          {% else %}
+            The label preview will appear here.
+          {% endif %}
+        </div>
+      </div>
+      <p class="hint">This is the block that will be printed. A United States country line is left off.</p>
+    </aside>
+  </div>
+  {% if show_return_print %}
+    <form class="return-print" method="post" action="{{ url_for('return_labels') }}">
+      <label for="return-count">How many
+        <input id="return-count" type="number" name="count" value="30" min="1" max="300" inputmode="numeric">
+      </label>
+      <label for="return-skip">Skip
+        <input id="return-skip" type="number" name="skip" value="0" min="0" max="29" inputmode="numeric">
+      </label>
+      <button class="primary" type="submit">Print return labels</button>
+    </form>
+  {% endif %}
+</section>
+<script>
+const preview = document.getElementById("label-preview-text");
+const omitted = new Set(["us", "usa", "u.s.", "u.s.a.", "united states", "united states of america"]);
+
+function fieldValue(id) {
+  const element = document.getElementById(id);
+  return element ? element.value.trim() : "";
+}
+
+function refreshPreview() {
+  if (!preview) return;
+  const name = fieldValue("name");
+  const line1 = fieldValue("line1");
+  const line2 = fieldValue("line2");
+  const city = fieldValue("city");
+  const region = fieldValue("region");
+  const postal = fieldValue("postal_code");
+  const country = fieldValue("country");
+  const lines = [];
+  if (name) lines.push(name);
+  if (line1) lines.push(line1);
+  if (line2) lines.push(line2);
+  let cityLine = region ? `${city}, ${region} ${postal}`.trim() : `${city} ${postal}`.trim();
+  if (cityLine) lines.push(cityLine);
+  if (country && !omitted.has(country.toLowerCase())) lines.push(country);
+  preview.replaceChildren();
+  if (!lines.length) {
+    preview.textContent = "The label preview will appear here.";
+    return;
+  }
+  lines.forEach((text, index) => {
+    if (index) preview.append(document.createElement("br"));
+    if (index === 0) {
+      const name = document.createElement("strong");
+      name.textContent = text;
+      preview.append(name);
+    } else {
+      preview.append(document.createTextNode(text));
+    }
+  });
+}
+
+document.querySelectorAll("#address-form input, #address-form textarea").forEach((element) => {
+  element.addEventListener("input", refreshPreview);
+});
+refreshPreview();
+
+const yearList = document.getElementById("year-tag-list");
+const yearEntry = document.getElementById("year-entry");
+const yearAdd = document.getElementById("year-add");
+const yearsField = document.getElementById("years");
+
+function tagYears() {
+  return Array.from(yearList.querySelectorAll(".tag")).map((tag) => Number(tag.dataset.year));
+}
+
+function syncYearField() {
+  const years = tagYears().sort((left, right) => left - right);
+  yearList.replaceChildren();
+  years.forEach((year) => yearList.append(yearTag(year)));
+  yearsField.value = years.join(", ");
+}
+
+function yearTag(year) {
+  const tag = document.createElement("span");
+  tag.className = "tag";
+  tag.dataset.year = String(year);
+  const label = document.createElement("span");
+  label.textContent = String(year);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "tag-remove";
+  remove.setAttribute("aria-label", `Remove ${year}`);
+  remove.textContent = "×";
+  remove.addEventListener("click", () => {
+    tag.remove();
+    syncYearField();
+  });
+  tag.append(label, remove);
+  return tag;
+}
+
+function addYearFromEntry() {
+  const text = yearEntry.value.trim();
+  if (!text) return;
+  if (!/^\d{4}$/.test(text)) {
+    yearEntry.setCustomValidity("A card year must be a whole number.");
+    yearEntry.reportValidity();
+    return;
+  }
+  const year = Number(text);
+  const earliest = Number(yearEntry.min);
+  const latest = Number(yearEntry.max);
+  if (!Number.isInteger(year) || year < earliest || year > latest) {
+    yearEntry.setCustomValidity(`A card year must be from ${earliest} through ${latest}.`);
+    yearEntry.reportValidity();
+    return;
+  }
+  yearEntry.setCustomValidity("");
+  if (!tagYears().includes(year)) {
+    yearList.append(yearTag(year));
+    syncYearField();
+  }
+  yearEntry.value = "";
+  yearEntry.focus();
+}
+
+if (yearList && yearEntry) {
+  yearList.querySelectorAll(".tag-remove").forEach((button) => {
+    button.addEventListener("click", () => {
+      button.closest(".tag").remove();
+      syncYearField();
+    });
+  });
+  yearEntry.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault();
+      addYearFromEntry();
+    }
+  });
+  yearAdd.addEventListener("click", addYearFromEntry);
+  yearEntry.addEventListener("input", () => {
+    const digits = yearEntry.value.replace(/\D/g, "").slice(0, 4);
+    if (digits.length < 4) {
+      yearEntry.value = digits;
+      return;
+    }
+    const earliest = Number(yearEntry.min);
+    const latest = Number(yearEntry.max);
+    const year = Number(digits);
+    if (year > latest) yearEntry.value = String(latest);
+    else if (year < earliest) yearEntry.value = String(earliest);
+    else yearEntry.value = digits;
+  });
+}
+</script>
+{% endblock %}

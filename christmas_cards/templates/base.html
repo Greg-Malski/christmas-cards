@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Christmas Cards{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="{{ url_for('index') }}">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>
+          <strong>Christmas Cards</strong>
+          <small>Addresses and labels</small>
+        </span>
+      </a>
+      <nav>
+        <a href="{{ url_for('index') }}" {% if request.endpoint == 'index' %}aria-current="page"{% endif %}>Addresses</a>
+        <a href="{{ url_for('archive') }}" {% if request.endpoint == 'archive' %}aria-current="page"{% endif %}>Archived</a>
+        <a href="{{ url_for('return_address') }}" {% if request.endpoint == 'return_address' %}aria-current="page"{% endif %}>Return address</a>
+      </nav>
+    </div>
+  </header>
+  <main id="content" class="wrap">
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="flashes" role="status">
+          {% for message in messages %}<p>{{ message }}</p>{% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block body %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">Saved in {{ database_path }}</div>
+  </footer>
+</body>
+</html>
