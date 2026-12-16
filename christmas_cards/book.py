@@ -213,6 +213,18 @@ class AddressBook:
                     result.append({"id": row.id, "contact_id": row.contact_id, "contact_name": contact.name, "related_contact_id": row.related_contact_id, "related_name": related.name if related else row.related_name, "suggested_name": row.suggested_name or ""})
             return result
 
+    def rename_spouse_suggestion(self, suggestion_id: int, name: str) -> None:
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("A suggested mailing name is required.")
+        with self._sessions() as session:
+            suggestion = session.get(SpouseSuggestionRow, suggestion_id)
+            if suggestion is None or suggestion.status != "pending":
+                raise LookupError("That suggestion is no longer available.")
+            suggestion.suggested_name = cleaned
+            suggestion.updated_at = _utcnow()
+            session.commit()
+
     def accept_spouse_suggestion(self, suggestion_id: int) -> dict:
         with self._sessions() as session:
             suggestion = session.get(SpouseSuggestionRow, suggestion_id)

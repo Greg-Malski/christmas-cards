@@ -95,6 +95,15 @@ def create_app(database_url: str | None = None) -> Flask:
     def suggestions():
         return render_template("suggestions.html", suggestions=_book().spouse_suggestions())
 
+    @app.post("/suggestions/<int:suggestion_id>/name")
+    def rename_suggestion(suggestion_id: int):
+        try:
+            _book().rename_spouse_suggestion(suggestion_id, request.form.get("suggested_name", ""))
+            flash("Suggested mailing name saved.")
+        except (LookupError, ValueError) as error:
+            flash(str(error))
+        return redirect(url_for("suggestions"))
+
     @app.post("/suggestions/<int:suggestion_id>/accept")
     def accept_suggestion(suggestion_id: int):
         try:

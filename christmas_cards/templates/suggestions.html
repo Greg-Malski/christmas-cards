@@ -12,7 +12,11 @@
         <article class="person">
           <div class="who">
             <h2>{{ suggestion.contact_name }}{% if suggestion.related_contact_id %} &amp; {{ suggestion.related_name }}{% else %} &amp; {{ suggestion.related_name }}{% endif %}</h2>
-            {% if suggestion.suggested_name %}<p>Suggested mailing name: <strong>{{ suggestion.suggested_name }}</strong></p>{% endif %}
+            <form class="suggestion-name" method="post" action="{{ url_for('rename_suggestion', suggestion_id=suggestion.id) }}">
+              <label for="suggested-name-{{ suggestion.id }}">Suggested mailing name</label>
+              <input id="suggested-name-{{ suggestion.id }}" type="text" name="suggested_name" value="{{ suggestion.suggested_name }}">
+              <button class="secondary" type="submit">Save name</button>
+            </form>
             {% if suggestion.related_contact_id %}
               <p>Both contacts are in Pocket Contacts.</p>
             {% else %}
