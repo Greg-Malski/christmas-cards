@@ -144,6 +144,7 @@ class Contact(MailingAddress):
         received_years: tuple[int, ...] | list[int] | set[int] | frozenset[int] = (),
         archived: bool = False,
         notes: str = "",
+        categories: tuple[str, ...] | list[str] | set[str] = (),
         id: int | None = None,
     ) -> None:
         super().__init__(
@@ -163,6 +164,7 @@ class Contact(MailingAddress):
         self._received_years = _card_years(received_years)
         self._archived = archived
         self._notes = _optional(notes)
+        self._categories = tuple(sorted({str(item).strip() for item in categories if str(item).strip()}, key=str.casefold))
         self._id = id
 
     @property
@@ -185,6 +187,10 @@ class Contact(MailingAddress):
     def Notes(self) -> str:
         return self._notes
 
+    @property
+    def Categories(self) -> tuple[str, ...]:
+        return self._categories
+
     def with_changes(self, **changes: object) -> Contact:
         values: dict[str, object] = {
             "name": self.Name,
@@ -197,6 +203,7 @@ class Contact(MailingAddress):
             "received_years": self.ReceivedYears,
             "archived": self.Archived,
             "notes": self.Notes,
+            "categories": self.Categories,
             "id": self.Id,
         }
         values.update(changes)

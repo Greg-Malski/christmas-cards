@@ -42,7 +42,7 @@
         </label>
         {% if show_card_fields %}
           <div class="field">
-            <span id="years-label">Years a card arrived</span>
+            <span id="years-label">Years we sent a card</span>
             <div class="tag-box" role="group" aria-labelledby="years-label">
               <div id="year-tag-list">
                 {% for year in draft.years.replace(";", ",").split(",") if year.strip() %}

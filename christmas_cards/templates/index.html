@@ -30,7 +30,12 @@
       {% endif %}
     </div>
     {% if not archived_view %}
-      <a class="primary" href="{{ url_for('new_contact') }}">Add someone</a>
+      <div class="title-actions">
+        <form method="post" action="{{ url_for('sync') }}">
+          <input type="hidden" name="return_to" value="{{ request.full_path }}">
+          <button class="secondary" type="submit">Sync from Pocket Contacts</button>
+        </form>
+      </div>
     {% endif %}
   </div>
 
@@ -56,6 +61,15 @@
         <a class="{{ 'is-active' if received_filter == 'yes' else '' }}" href="{{ url_for('index', received='yes', **({'q': query} if query else {})) }}">Sent a card</a>
         <a class="{{ 'is-active' if received_filter == 'no' else '' }}" href="{{ url_for('index', received='no', **({'q': query} if query else {})) }}">No card yet</a>
       </nav>
+      {% if labels %}
+        <nav class="filters label-filters" aria-label="Labels">
+          <span class="filter-heading">Labels:</span>
+          <a class="{{ 'is-active' if not selected_label else '' }}" href="{{ url_for('index', **({'q': query} if query else {})) }}">All</a>
+          {% for label in labels %}
+            <a class="{{ 'is-active' if selected_label.casefold() == label.casefold() else '' }}" href="{{ url_for('index', label=label, **({'q': query} if query else {})) }}">{{ label }}</a>
+          {% endfor %}
+        </nav>
+      {% endif %}
       <form class="year-filter" method="get" action="{{ url_for('index') }}">
         {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
         <label for="year-filter">Cards in
@@ -88,7 +102,7 @@
           <label class="select-all"><input type="checkbox" id="select-all" checked> <span class="sr-only">Select all</span></label>
         {% endif %}
         <span>Name</span>
-        <span>Received</span>
+        <span>Sent</span>
         <span class="sr-only">Actions</span>
       </div>
       {% for contact in contacts %}
@@ -101,6 +115,26 @@
           {% endif %}
           <div class="who">
             <h2>{{ contact.Name }}</h2>
+            {% if contact.Categories or contact.Id in mailing_groups %}
+              <div class="labels" aria-label="Labels">
+                {% for label in contact.Categories %}<span class="label">{{ label }}</span>{% endfor %}
+                {% if contact.Id in mailing_groups %}<details class="mailing-group">
+                  <summary>Mail together: {{ mailing_groups[contact.Id].name }}</summary>
+                  <div class="mailing-group-tools">
+                    <form method="post" action="{{ url_for('rename_mailing_group', group_id=mailing_groups[contact.Id].id) }}">
+                      <input type="hidden" name="return_to" value="{{ request.full_path }}">
+                      <label class="sr-only" for="group-name-{{ mailing_groups[contact.Id].id }}">Mailing group name</label>
+                      <input id="group-name-{{ mailing_groups[contact.Id].id }}" type="text" name="name" value="{{ mailing_groups[contact.Id].name }}">
+                      <button class="secondary" type="submit">Save group</button>
+                    </form>
+                    <form method="post" action="{{ url_for('remove_mailing_group', group_id=mailing_groups[contact.Id].id) }}">
+                      <input type="hidden" name="return_to" value="{{ request.full_path }}">
+                      <button class="secondary" type="submit">Remove group</button>
+                    </form>
+                  </div>
+                </details>{% endif %}
+              </div>
+            {% endif %}
             {% if contact.HasAddress %}
               <p>{{ contact.StreetLine }}<br>{{ contact.CityLine }}</p>
             {% else %}
@@ -108,7 +142,7 @@
             {% endif %}
             {% if contact.Notes %}<p class="notes">{{ contact.Notes }}</p>{% endif %}
           </div>
-          <div class="years" data-action="{{ url_for('change_year', contact_id=contact.Id) }}" data-return-to="{{ request.full_path }}">
+          <div class="years" data-contact-id="{{ contact.Id }}" data-action="{{ url_for('change_year', contact_id=contact.Id) }}" data-return-to="{{ request.full_path }}">
             {% for year in contact.ReceivedYears %}
               <form class="year-form" method="post" action="{{ url_for('change_year', contact_id=contact.Id) }}">
                 <input type="hidden" name="return_to" value="{{ request.full_path }}">
@@ -153,6 +187,13 @@
       </label>
       <button class="primary" type="submit">Print address labels</button>
     </form>
+    <form id="group-form" method="post" action="{{ url_for('create_mailing_group') }}">
+      <input type="hidden" name="return_to" value="{{ request.full_path }}">
+      <label for="group-name">Mail selected together as
+        <input id="group-name" type="text" name="name" placeholder="Optional household name">
+      </label>
+      <button class="secondary" type="submit">Create mailing group</button>
+    </form>
     <form method="post" action="{{ url_for('return_labels') }}">
       <label for="home-return-count">Return labels
         <input id="home-return-count" type="number" name="count" value="30" min="1" max="300" inputmode="numeric">
@@ -167,6 +208,21 @@
 </section>
 <script>
 const selectAll = document.getElementById("select-all");
+const groupForm = document.getElementById("group-form");
+if (groupForm) {
+  groupForm.addEventListener("submit", () => {
+    groupForm.querySelectorAll('input[data-group-member="yes"]').forEach((input) => input.remove());
+    document.querySelectorAll('input[name="contact_id"][form="print-form"]:checked').forEach((box) => {
+      const hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.name = "contact_id";
+      hidden.value = box.value;
+      hidden.dataset.groupMember = "yes";
+      groupForm.append(hidden);
+    });
+  });
+}
+
 if (selectAll) {
   const boxes = () => Array.from(document.querySelectorAll('input[name="contact_id"]'));
   selectAll.checked = boxes().length > 0 && boxes().every((item) => item.checked);
@@ -290,7 +346,14 @@ document.addEventListener("submit", async (event) => {
     });
     if (!response.ok) throw new Error("year failed");
     const data = await response.json();
-    fillYearRow(container, data);
+    if (data.group_contacts) {
+      data.group_contacts.forEach((member) => {
+        const memberContainer = document.querySelector(`.years[data-contact-id="${member.id}"]`);
+        if (memberContainer) fillYearRow(memberContainer, { ...member, current_year: data.current_year });
+      });
+    } else {
+      fillYearRow(container, data);
+    }
     const summary = document.getElementById("list-summary");
     if (summary) {
       summary.textContent = data.total

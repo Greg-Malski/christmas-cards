@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Suggested pairs · Christmas Cards{% endblock %}
+{% block body %}
+<section class="panel">
+  <h1>Suggested pairs</h1>
+  <p class="lede">Spouse relationships from Pocket Contacts that may belong in one Mailing Group.</p>
+</section>
+<section class="panel">
+  {% if suggestions %}
+    <div class="people">
+      {% for suggestion in suggestions %}
+        <article class="person">
+          <div class="who">
+            <h2>{{ suggestion.contact_name }}{% if suggestion.related_contact_id %} &amp; {{ suggestion.related_name }}{% else %} &amp; {{ suggestion.related_name }}{% endif %}</h2>
+            {% if suggestion.suggested_name %}<p>Suggested mailing name: <strong>{{ suggestion.suggested_name }}</strong></p>{% endif %}
+            {% if suggestion.related_contact_id %}
+              <p>Both contacts are in Pocket Contacts.</p>
+            {% else %}
+              <p>{{ suggestion.related_name }} is listed as a spouse, but is not yet a separate contact.</p>
+            {% endif %}
+          </div>
+          <div class="person-actions">
+            <form method="post" action="{{ url_for('accept_suggestion', suggestion_id=suggestion.id) }}">
+              <button class="primary" type="submit">Create Mailing Group</button>
+            </form>
+            <form method="post" action="{{ url_for('dismiss_suggestion', suggestion_id=suggestion.id) }}">
+              <button class="secondary" type="submit">Dismiss</button>
+            </form>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="empty">No pending spouse-pair suggestions. Use Sync from Pocket Contacts to check again.</p>
+  {% endif %}
+</section>
+{% endblock %}

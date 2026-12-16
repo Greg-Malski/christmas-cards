@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -248,8 +249,9 @@ def serve_app(args: argparse.Namespace) -> int:
     from christmas_cards.web import create_app
 
     app = create_app(resolve_database_url())
-    print(f"Christmas Cards is at http://127.0.0.1:{args.port}")
-    app.run(host="127.0.0.1", port=args.port, debug=False, threaded=True)
+    host = os.environ.get("CARDS_HOST", "127.0.0.1")
+    print(f"Christmas Cards is at http://{host}:{args.port}")
+    app.run(host=host, port=args.port, debug=False, threaded=True)
     return 0
 
 

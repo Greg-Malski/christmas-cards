@@ -407,3 +407,10 @@ button.secondary:hover { background: #e7f2ea; }
   .people.is-archived .list-columns { grid-template-columns: minmax(0, 1fr) auto; }
   .people.is-archived .years { grid-column: 1; }
 }
+
+.title-actions { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.title-actions form { margin: 0; }
+.label-filters { flex-wrap: wrap; }
+.filter-heading { font-weight: 600; color: var(--muted, #667085); }
+.labels { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.35rem 0 0.5rem; }
+.label { border: 1px solid #d0d5dd; border-radius: 999px; padding: 0.15rem 0.5rem; font-size: 0.78rem; color: #475467; background: #f8fafc; }

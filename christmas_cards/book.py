@@ -10,11 +10,20 @@ from sqlalchemy.pool import NullPool
 
 from christmas_cards.database import migrate
 from christmas_cards.domain import Contact, MailingAddress
-from christmas_cards.models import ContactRow, ReceivedYearRow, ReturnAddressRow
+from christmas_cards.models import ContactCategoryRow, ContactRow, MailingGroupMemberRow, MailingGroupRow, MailingGroupYearRow, ReceivedYearRow, ReturnAddressRow, SpouseSuggestionRow
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _compact_pair_name(names: list[str]) -> str:
+    if len(names) == 2:
+        first_a, _, last_a = names[0].rpartition(" ")
+        first_b, _, last_b = names[1].rpartition(" ")
+        if first_a and first_b and last_a.casefold() == last_b.casefold():
+            return f"{first_a} & {first_b} {last_a}"
+    return " & ".join(names)
 
 
 def _contact_from_row(row: ContactRow) -> Contact:
@@ -29,6 +38,7 @@ def _contact_from_row(row: ContactRow) -> Contact:
         received_years=tuple(item.year for item in row.received_years),
         archived=bool(row.archived),
         notes=row.notes,
+        categories=tuple(item.category for item in row.categories),
         id=row.id,
     )
 
@@ -42,6 +52,17 @@ def _replace_years(row: ContactRow, years: tuple[int, ...]) -> None:
     for year in years:
         if year not in current:
             row.received_years.append(ReceivedYearRow(year=year))
+
+
+def _replace_categories(row: ContactRow, categories: tuple[str, ...]) -> None:
+    wanted = set(categories)
+    current = {item.category: item for item in list(row.categories)}
+    for category, item in current.items():
+        if category not in wanted:
+            row.categories.remove(item)
+    for category in categories:
+        if category not in current:
+            row.categories.append(ContactCategoryRow(category=category))
 
 
 def _address_from_row(row: ReturnAddressRow) -> MailingAddress:
@@ -67,6 +88,7 @@ def _haystack(contact: Contact) -> str:
             contact.PostalCode,
             contact.Country,
             contact.Notes,
+            " ".join(contact.Categories),
         ]
     ).casefold()
 
@@ -103,6 +125,7 @@ class AddressBook:
                 updated_at=now,
             )
             _replace_years(row, contact.ReceivedYears)
+            _replace_categories(row, contact.Categories)
             session.add(row)
             session.commit()
             return _contact_from_row(row)
@@ -124,7 +147,16 @@ class AddressBook:
             row.archived = contact.Archived
             row.notes = contact.Notes
             row.updated_at = _utcnow()
-            _replace_years(row, contact.ReceivedYears)
+            group_member = session.scalar(select(MailingGroupMemberRow).where(MailingGroupMemberRow.contact_id == contact.Id))
+            if group_member is not None:
+                member_ids = session.scalars(select(MailingGroupMemberRow.contact_id).where(MailingGroupMemberRow.group_id == group_member.group_id)).all()
+                for member_id in member_ids:
+                    member_row = session.get(ContactRow, member_id)
+                    if member_row is not None:
+                        _replace_years(member_row, contact.ReceivedYears)
+            else:
+                _replace_years(row, contact.ReceivedYears)
+            _replace_categories(row, contact.Categories)
             session.commit()
             return _contact_from_row(row)
 
@@ -147,12 +179,13 @@ class AddressBook:
         query: str | None = None,
         year: int | None = None,
         received: bool | None = None,
+        category: str | None = None,
         archived: bool = False,
     ) -> list[Contact]:
         with self._sessions() as session:
             rows = session.scalars(
                 select(ContactRow)
-                .options(selectinload(ContactRow.received_years))
+                .options(selectinload(ContactRow.received_years), selectinload(ContactRow.categories))
                 .where(ContactRow.archived.is_(archived))
             ).all()
             contacts = [_contact_from_row(row) for row in rows]
@@ -163,8 +196,136 @@ class AddressBook:
             contacts = [contact for contact in contacts if year in contact.ReceivedYears]
         elif received is not None:
             contacts = [contact for contact in contacts if bool(contact.ReceivedYears) is received]
+        if category:
+            wanted = category.casefold()
+            contacts = [contact for contact in contacts if any(label.casefold() == wanted for label in contact.Categories)]
         contacts.sort(key=lambda contact: (contact.LastName.casefold(), contact.Name.casefold(), contact.Id or 0))
         return contacts
+
+    def spouse_suggestions(self) -> list[dict]:
+        with self._sessions() as session:
+            rows = session.scalars(select(SpouseSuggestionRow).where(SpouseSuggestionRow.status == "pending").order_by(SpouseSuggestionRow.created_at, SpouseSuggestionRow.id)).all()
+            result = []
+            for row in rows:
+                contact = session.get(ContactRow, row.contact_id)
+                related = session.get(ContactRow, row.related_contact_id) if row.related_contact_id else None
+                if contact is not None:
+                    result.append({"id": row.id, "contact_id": row.contact_id, "contact_name": contact.name, "related_contact_id": row.related_contact_id, "related_name": related.name if related else row.related_name, "suggested_name": row.suggested_name or ""})
+            return result
+
+    def accept_spouse_suggestion(self, suggestion_id: int) -> dict:
+        with self._sessions() as session:
+            suggestion = session.get(SpouseSuggestionRow, suggestion_id)
+            if suggestion is None or suggestion.status != "pending":
+                raise LookupError("That suggestion is no longer available.")
+            ids = [suggestion.contact_id]
+            if suggestion.related_contact_id:
+                ids.append(suggestion.related_contact_id)
+            ids = sorted(set(ids))
+            existing = session.scalars(select(MailingGroupMemberRow).where(MailingGroupMemberRow.contact_id.in_(ids))).all()
+            if existing:
+                suggestion.status = "accepted"
+                suggestion.updated_at = _utcnow()
+                session.commit()
+                return {"existing": True}
+            contacts = session.scalars(select(ContactRow).where(ContactRow.id.in_(ids))).all()
+            names = [row.name for row in sorted(contacts, key=lambda row: row.name.casefold())]
+            if len(names) == 1 and suggestion.related_name:
+                names.append(suggestion.related_name)
+            now = _utcnow()
+            group = MailingGroupRow(name=suggestion.suggested_name or _compact_pair_name(names), additional_names="", created_at=now, updated_at=now)
+            group.members = [MailingGroupMemberRow(contact_id=contact_id) for contact_id in ids]
+            session.add(group)
+            suggestion.status = "accepted"
+            suggestion.updated_at = now
+            session.commit()
+            return {"name": group.name, "member_ids": ids}
+
+    def dismiss_spouse_suggestion(self, suggestion_id: int) -> None:
+        with self._sessions() as session:
+            suggestion = session.get(SpouseSuggestionRow, suggestion_id)
+            if suggestion is None or suggestion.status != "pending":
+                raise LookupError("That suggestion is no longer available.")
+            suggestion.status = "dismissed"
+            suggestion.updated_at = _utcnow()
+            session.commit()
+
+    def mailing_groups(self) -> dict[int, dict]:
+        with self._sessions() as session:
+            groups = session.scalars(select(MailingGroupRow).options(selectinload(MailingGroupRow.members), selectinload(MailingGroupRow.sent_years))).all()
+            result: dict[int, dict] = {}
+            for group in groups:
+                member_ids = sorted(member.contact_id for member in group.members)
+                info = {"id": group.id, "name": group.name, "additional_names": group.additional_names, "member_ids": member_ids, "years": tuple(item.year for item in group.sent_years)}
+                for contact_id in member_ids:
+                    result[contact_id] = info
+            return result
+
+    def create_mailing_group(self, contact_ids: list[int], name: str | None = None, additional_names: str = "") -> dict:
+        ids = sorted(set(contact_ids))
+        if len(ids) < 1:
+            raise ValueError("Choose at least one person for a mailing group.")
+        with self._sessions() as session:
+            contacts = session.scalars(select(ContactRow).where(ContactRow.id.in_(ids))).all()
+            if len(contacts) != len(ids):
+                raise LookupError("One or more selected contacts no longer exists.")
+            existing = session.scalars(select(MailingGroupMemberRow).where(MailingGroupMemberRow.contact_id.in_(ids))).all()
+            if existing:
+                raise ValueError("One or more selected people already belong to a mailing group.")
+            extra_names = "\n".join(line.strip() for line in additional_names.splitlines() if line.strip())
+            sorted_names = [row.name for row in sorted(contacts, key=lambda row: row.name.casefold())]
+            default_name = _compact_pair_name(sorted_names)
+            now = _utcnow()
+            group = MailingGroupRow(name=name.strip() if name and name.strip() else default_name, additional_names=extra_names, created_at=now, updated_at=now)
+            group.members = [MailingGroupMemberRow(contact_id=contact_id) for contact_id in ids]
+            session.add(group)
+            session.commit()
+            return {"id": group.id, "name": group.name, "member_ids": ids, "years": ()}
+
+    def rename_mailing_group(self, group_id: int, name: str, additional_names: str = "") -> dict:
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("A mailing group name is required.")
+        extra_names = "\n".join(line.strip() for line in additional_names.splitlines() if line.strip())
+        with self._sessions() as session:
+            group = session.get(MailingGroupRow, group_id)
+            if group is None:
+                raise LookupError("That mailing group no longer exists.")
+            group.name = cleaned
+            group.additional_names = extra_names
+            group.updated_at = _utcnow()
+            session.commit()
+            return {"id": group.id, "name": group.name, "additional_names": group.additional_names}
+
+    def remove_mailing_group(self, group_id: int) -> None:
+        with self._sessions() as session:
+            group = session.get(MailingGroupRow, group_id)
+            if group is None:
+                raise LookupError("That mailing group no longer exists.")
+            session.delete(group)
+            session.commit()
+
+    def label_lines_for_print(self, contact_ids: list[int]) -> list[list[str]]:
+        groups = self.mailing_groups()
+        contacts = self.expand_for_print(contact_ids)
+        output = []
+        for contact in contacts:
+            lines = list(contact.LabelLines)
+            group = groups.get(contact.Id)
+            if group:
+                lines[0] = group["name"]
+            output.append(lines)
+        return output
+
+    def expand_for_print(self, contact_ids: list[int]) -> list[Contact]:
+        requested = list(dict.fromkeys(contact_ids))
+        groups = self.mailing_groups()
+        expanded: list[int] = []
+        for contact_id in requested:
+            group = groups.get(contact_id)
+            expanded.append(min(group["member_ids"]) if group else contact_id)
+        contacts = {contact.Id: contact for contact in self.list_contacts()}
+        return [contacts[contact_id] for contact_id in dict.fromkeys(expanded) if contact_id in contacts]
 
     def get_return_address(self) -> MailingAddress | None:
         with self._sessions() as session:

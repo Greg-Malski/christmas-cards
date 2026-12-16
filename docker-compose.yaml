@@ -1,0 +1,21 @@
+services:
+  christmas-cards:
+    build:
+      context: .
+    image: christmas-cards:local
+    container_name: christmas-cards
+    restart: unless-stopped
+    env_file:
+      - .env
+    user: "1000:1000"
+    environment:
+      CARDS_HOST: 0.0.0.0
+      CARDS_DATABASE_URL: sqlite:////data/cards.db
+    volumes:
+      - ./data:/data
+    networks:
+      - my-main-net
+
+networks:
+  my-main-net:
+    external: true

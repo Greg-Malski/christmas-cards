@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from christmas_cards.book import AddressBook
 from christmas_cards.database import resolve_database_url, sqlite_file
 from christmas_cards.domain import Contact, MailingAddress
 from christmas_cards.labels import parse_count, parse_skip, render_label_pdf
+from christmas_cards.pocket_sync import sync_from_pocket
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 
@@ -25,6 +27,13 @@ def create_app(database_url: str | None = None) -> Flask:
     )
     app.config["SECRET_KEY"] = "christmas-cards-local"
     app.config["ADDRESS_BOOK"] = AddressBook(url)
+    token = os.environ.get("PC_TOKEN")
+    if token:
+        try:
+            count = sync_from_pocket(url, os.environ.get("PC_BASE_URL", "https://pocket-contacts.malinowski.info"), token)
+            app.logger.info("synced %s contacts from Pocket Contacts", count)
+        except Exception as error:
+            app.logger.warning("Pocket Contacts sync skipped: %s", error)
     app.config["DATABASE_PATH"] = str(sqlite_file(url) or url)
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -36,6 +45,73 @@ def create_app(database_url: str | None = None) -> Flask:
     @app.get("/")
     def index():
         return render_index()
+
+    @app.post("/sync")
+    def sync():
+        token = os.environ.get("PC_TOKEN")
+        if not token:
+            flash("Pocket Contacts is not configured.")
+            return redirect(url_for("index"))
+        try:
+            count = sync_from_pocket(url, os.environ.get("PC_BASE_URL", "https://pocket-contacts.malinowski.info"), token)
+            flash(f"Synced {count} contacts from Pocket Contacts.")
+        except Exception as error:
+            flash(f"Pocket Contacts sync failed: {error}")
+        return redirect(safe_return_path(request.form.get("return_to")))
+
+    @app.post("/mailing-groups")
+    def create_mailing_group():
+        try:
+            contact_ids = [int(value) for value in request.form.getlist("contact_id")]
+        except ValueError:
+            flash("Choose people from the list.")
+            return redirect(safe_return_path(request.form.get("return_to")))
+        try:
+            group = _book().create_mailing_group(contact_ids, request.form.get("name"), request.form.get("additional_names", ""))
+            flash(f"Created mailing group: {group['name']}. Selected members will print as one label.")
+        except (LookupError, ValueError) as error:
+            flash(str(error))
+        return redirect(safe_return_path(request.form.get("return_to")))
+
+    @app.post("/mailing-groups/<int:group_id>/rename")
+    def rename_mailing_group(group_id: int):
+        try:
+            _book().rename_mailing_group(group_id, request.form.get("name", ""), request.form.get("additional_names", ""))
+            flash("Renamed the mailing group.")
+        except (LookupError, ValueError) as error:
+            flash(str(error))
+        return redirect(safe_return_path(request.form.get("return_to")))
+
+    @app.post("/mailing-groups/<int:group_id>/remove")
+    def remove_mailing_group(group_id: int):
+        try:
+            _book().remove_mailing_group(group_id)
+            flash("Removed the mailing group. The individual contacts were kept.")
+        except LookupError as error:
+            flash(str(error))
+        return redirect(safe_return_path(request.form.get("return_to")))
+
+    @app.get("/suggestions")
+    def suggestions():
+        return render_template("suggestions.html", suggestions=_book().spouse_suggestions())
+
+    @app.post("/suggestions/<int:suggestion_id>/accept")
+    def accept_suggestion(suggestion_id: int):
+        try:
+            result = _book().accept_spouse_suggestion(suggestion_id)
+            flash("Mailing Group created." if not result.get("existing") else "That contact is already in a Mailing Group.")
+        except LookupError as error:
+            flash(str(error))
+        return redirect(url_for("suggestions"))
+
+    @app.post("/suggestions/<int:suggestion_id>/dismiss")
+    def dismiss_suggestion(suggestion_id: int):
+        try:
+            _book().dismiss_spouse_suggestion(suggestion_id)
+            flash("Suggestion dismissed.")
+        except LookupError as error:
+            flash(str(error))
+        return redirect(url_for("suggestions"))
 
     @app.get("/archive")
     def archive():
@@ -59,7 +135,7 @@ def create_app(database_url: str | None = None) -> Flask:
         contact = _find(contact_id)
         return render_contact_form(
             heading="Edit address",
-            intro="Update the address, or the years a card arrived.",
+            intro="Update the address, or the years we sent a card.",
             action=url_for("update_contact", contact_id=contact_id),
             draft=draft_from_contact(contact),
             preview_lines=contact.LabelLines,
@@ -74,7 +150,7 @@ def create_app(database_url: str | None = None) -> Flask:
             return (
                 render_contact_form(
                     heading="Edit address",
-                    intro="Update the address, or the years a card arrived.",
+                    intro="Update the address, or the years we sent a card.",
                     action=url_for("update_contact", contact_id=contact_id),
                     errors=errors,
                     draft=form_draft(request.form),
@@ -135,10 +211,18 @@ def create_app(database_url: str | None = None) -> Flask:
             return redirect(destination)
         if wants_json:
             everyone = _book().list_contacts(archived=saved.Archived)
+            group = _book().mailing_groups().get(saved.Id)
+            group_ids = group["member_ids"] if group else [saved.Id]
+            group_contacts = [
+                {"id": person.Id, "name": person.Name, "years": list(person.ReceivedYears)}
+                for person in everyone
+                if person.Id in group_ids
+            ]
             return {
                 "name": saved.Name,
                 "years": list(saved.ReceivedYears),
                 "current_year": datetime.now().year,
+                "group_contacts": group_contacts,
                 "total": len(everyone),
                 "received_count": sum(1 for person in everyone if person.ReceivedYears),
             }
@@ -178,8 +262,8 @@ def create_app(database_url: str | None = None) -> Flask:
         by_id = {contact.Id: contact for contact in contacts}
         if any(contact_id not in by_id for contact_id in chosen):
             return render_index("Choose someone from the list.", 400)
-        selected = [contact for contact in contacts if contact.Id in set(chosen)]
-        pdf = render_label_pdf([contact.LabelLines for contact in selected], skip=skip)
+        label_lines = _book().label_lines_for_print(chosen)
+        pdf = render_label_pdf(label_lines, skip=skip)
         return _pdf(pdf, "christmas-card-labels.pdf")
 
     @app.post("/labels/return")
@@ -210,6 +294,7 @@ def create_app(database_url: str | None = None) -> Flask:
 
 def render_index(error: str | None = None, status: int = 200, archived_view: bool = False):
     query = request.args.get("q", "")
+    selected_label = request.args.get("label", "").strip()
     received_filter = request.args.get("received", "any")
     if received_filter not in {"yes", "no"}:
         received_filter = "any"
@@ -220,7 +305,8 @@ def render_index(error: str | None = None, status: int = 200, archived_view: boo
     received = None if year is not None else {"yes": True, "no": False}.get(received_filter)
     book = _book()
     everyone = book.list_contacts(archived=archived_view)
-    contacts = book.list_contacts(query=query, year=year, received=received, archived=archived_view)
+    contacts = book.list_contacts(query=query, year=year, received=received, category=selected_label or None, archived=archived_view)
+    labels = sorted({label for contact in everyone for label in contact.Categories}, key=str.casefold)
     card_years = sorted({card_year for contact in everyone for card_year in contact.ReceivedYears})
     current_year = datetime.now().year
     if current_year not in card_years:
@@ -233,12 +319,15 @@ def render_index(error: str | None = None, status: int = 200, archived_view: boo
         query=query,
         received_filter=received_filter,
         selected_year=year,
+        labels=labels,
+        selected_label=selected_label,
         card_years=card_years,
         current_year=current_year,
         total=len(everyone),
         received_count=received_count,
         error=error,
         archived_view=archived_view,
+        mailing_groups=book.mailing_groups(),
     )
     return body, status
 
