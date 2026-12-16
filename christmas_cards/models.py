@@ -80,6 +80,7 @@ class SpouseSuggestionRow(Base):
     related_contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), nullable=True)
     related_name: Mapped[str] = mapped_column(String, nullable=False)
     suggested_name: Mapped[str] = mapped_column(String, nullable=False, default="")
+    relation_label: Mapped[str] = mapped_column(String, nullable=False, default="spouse")
     status: Mapped[str] = mapped_column(String, nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)

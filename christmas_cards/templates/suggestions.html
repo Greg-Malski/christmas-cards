@@ -3,7 +3,7 @@
 {% block body %}
 <section class="panel">
   <h1>Suggested pairs</h1>
-  <p class="lede">Spouse relationships from Pocket Contacts that may belong in one Mailing Group.</p>
+  <p class="lede">Family relationships from Pocket Contacts that may belong in one Mailing Group.</p>
 </section>
 <section class="panel">
   {% if suggestions %}
@@ -18,9 +18,9 @@
               <button class="secondary" type="submit">Save name</button>
             </form>
             {% if suggestion.related_contact_id %}
-              <p>Both contacts are in Pocket Contacts.</p>
+              <p>Both people are separate contacts in Pocket Contacts.</p>
             {% else %}
-              <p>{{ suggestion.related_name }} is listed as a spouse, but is not yet a separate contact.</p>
+              <p>{{ suggestion.related_name }} is listed as a family relationship, but is not a separate contact.</p>
             {% endif %}
           </div>
           <div class="person-actions">

@@ -99,7 +99,7 @@ def sync_from_pocket(database_url: str, base_url: str, token: str) -> int:
             if item.related_contact_id:
                 existing_by_key[("pair", min(item.contact_id, item.related_contact_id), max(item.contact_id, item.related_contact_id))] = item
             else:
-                existing_by_key[("name", item.contact_id, " ".join(item.related_name.casefold().split()))] = item
+                existing_by_key[("name", item.relation_label, item.contact_id, " ".join(item.related_name.casefold().split()))] = item
         seen = set()
         now = _utcnow()
 
@@ -137,12 +137,12 @@ def sync_from_pocket(database_url: str, base_url: str, token: str) -> int:
                     suggested_name = family_name([names[0]]) if yes_family else (family_name(names) if "child" in all_labels and "adult child" not in all_labels else compact_pair_name(names))
                     item = existing_by_key.get(key)
                     if item is None:
-                        session.add(SpouseSuggestionRow(contact_id=min(source.id, target.id), related_contact_id=max(source.id, target.id), related_name=target.name, suggested_name=suggested_name, status="pending", created_at=now, updated_at=now))
+                        session.add(SpouseSuggestionRow(contact_id=min(source.id, target.id), related_contact_id=max(source.id, target.id), related_name=target.name, suggested_name=suggested_name, relation_label="spouse", status="pending", created_at=now, updated_at=now))
                     elif item.status == "pending" and item.suggested_name != suggested_name:
                         item.suggested_name = suggested_name
                         item.updated_at = now
                 else:
-                    key = ("name", source.id, " ".join(related_name.casefold().split()))
+                    key = ("name", "spouse", source.id, " ".join(related_name.casefold().split()))
                     if key in seen or source.id in grouped_ids:
                         continue
                     seen.add(key)
@@ -151,10 +151,31 @@ def sync_from_pocket(database_url: str, base_url: str, token: str) -> int:
                     suggested_name = family_name([source.name]) if yes_family else (family_name([source.name, related_name]) if "child" in labels and "adult child" not in labels else compact_pair_name(sorted([source.name, related_name], key=str.casefold)))
                     item = existing_by_key.get(key)
                     if item is None:
-                        session.add(SpouseSuggestionRow(contact_id=source.id, related_contact_id=None, related_name=related_name, suggested_name=suggested_name, status="pending", created_at=now, updated_at=now))
+                        session.add(SpouseSuggestionRow(contact_id=source.id, related_contact_id=None, related_name=related_name, suggested_name=suggested_name, relation_label="spouse", status="pending", created_at=now, updated_at=now))
                     elif item.status == "pending" and item.suggested_name != suggested_name:
                         item.suggested_name = suggested_name
                         item.updated_at = now
+        for source_uid, relations in contact_relations.items():
+            source = by_uid.get(source_uid)
+            if source is None or source.id in grouped_ids:
+                continue
+            if any(label == "spouse" for label, _ in relations):
+                continue
+            children = list(dict.fromkeys(value for label, value in relations if label == "child"))
+            if not children:
+                continue
+            related_name = ", ".join(children)
+            key = ("name", "child", source.id, " ".join(related_name.casefold().split()))
+            if key in seen:
+                continue
+            seen.add(key)
+            suggested_name = family_name([source.name]) or source.name
+            item = existing_by_key.get(key)
+            if item is None:
+                session.add(SpouseSuggestionRow(contact_id=source.id, related_contact_id=None, related_name=related_name, suggested_name=suggested_name, relation_label="child", status="pending", created_at=now, updated_at=now))
+            elif item.status == "pending" and item.suggested_name != suggested_name:
+                item.suggested_name = suggested_name
+                item.updated_at = now
         session.commit()
     engine.dispose()
     return changed
