@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 _OMITTED_COUNTRIES = {
     "us",
     "usa",
@@ -111,10 +113,26 @@ class MailingAddress:
     @property
     def LabelLines(self) -> list[str]:
         lines = [self._name]
-        if self._line1:
-            lines.append(self._line1)
-        if self._line2:
-            lines.append(self._line2)
+        address_lines = []
+        street = self._line1.strip()
+        line2 = self._line2.strip()
+        care_match = re.search(r"\s+c/o\s+", street, flags=re.IGNORECASE)
+        if care_match:
+            street, care_of = street[:care_match.start()].strip(), street[care_match.end():].strip()
+            if care_of:
+                address_lines.append(f"c/o {care_of}")
+        unit_match = re.search(r"\s+(?P<label>Apt(?:artment)?|Unit|Suites?|Ste\.?|#)\s*#?\s*(?P<number>[\w-]+(?:\s*&\s*[\w-]+)?)\s*$", street, flags=re.IGNORECASE)
+        if unit_match:
+            street, unit = street[:unit_match.start()].strip(), f"{unit_match.group('label')} {unit_match.group('number')}"
+        else:
+            unit = ""
+        if street:
+            address_lines.append(street)
+        if unit:
+            address_lines.append(unit)
+        if line2:
+            address_lines.append(line2)
+        lines.extend(address_lines)
         if self.CityLine:
             lines.append(self.CityLine)
         if self._country.casefold() not in _OMITTED_COUNTRIES and self._country:
